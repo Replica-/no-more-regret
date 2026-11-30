@@ -30,6 +30,10 @@ void setPointerSetting(bool on);
  * 0 and above it in its sides). */
 [[nodiscard]] i16 pointerScreenX();
 [[nodiscard]] i16 pointerScreenY();
+/* Where it is drawn: the same but for the follow camera's shift, the world
+ * under it being that much further on (follow.h's followShiftX). */
+[[nodiscard]] i16 pointerShownX();
+[[nodiscard]] i16 pointerShownY();
 /* The pointer's reach: all the wide screen's frame while the mode has the
  * world (pointerTick), else the screen's (freezeWorld: a screen over the
  * world has the game's pointer), the pointer kept where it is. */

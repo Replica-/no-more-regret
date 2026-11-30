@@ -103,6 +103,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <mutex>
@@ -150,6 +151,8 @@ struct Frame {
     Status status;
     /* The game's overlay over it (platform/overlay.h). */
     Overlay overlay;
+    /* When it was handed: the follow camera's shift runs on from it. */
+    std::chrono::steady_clock::time_point handedAt{};
 };
 /* The last picture the game thread has handed, not yet shown while fresh,
  * and whether its wake is on the way. */
@@ -890,7 +893,16 @@ void copyScreen(Frame &frame)
 {
     frame.status = statusNow();
     ScreenView view;
-    frame.picture = viewWideScreen(view);
+    frame.picture = viewScreen(view);
+    if (!frame.picture) {
+        return;
+    }
+    /* The overlay before the frame: the game's function gives the follow
+     * camera's shift for it (screen.h's screenSetViewShift). */
+    gatherOverlay(frame.overlay);
+    /* The follow camera's margins kept: the window shifts the frame. */
+    frame.picture = viewWideScreen(view, true);
+    frame.handedAt = std::chrono::steady_clock::now();
     if (!frame.picture) {
         return;
     }
@@ -900,7 +912,6 @@ void copyScreen(Frame &frame)
     frame.view = view;
     /* The copy's, where it is drawn. */
     frame.view.pixels = nullptr;
-    gatherOverlay(frame.overlay);
 }
 
 /* The game thread's: the screen handed to the window thread, which is woken
@@ -1266,10 +1277,31 @@ SDL_Texture *frameTexture(const OverlayShape &shape, const std::uint32_t *pixels
     return picture;
 }
 
-void drawOverlay(const Overlay &overlay, const SDL_FRect &place, const ScreenView &view)
+/* The overlay over the picture at place: the world's shapes, then between
+ * (the status display's parts drawn again, the follow camera's), then the
+ * screen's shapes moved by fixedShift (the world's shift taken back). */
+/* With again, the same frame's overlay drawn once more (the follow camera's
+ * view run on between the game's frames): its textures the last draw's,
+ * nothing made or sent again. The last draw's pictures' textures, and the
+ * ones made for it, kept until a new frame's draw. */
+std::vector<SDL_Texture *> lastPictures;
+
+void drawOverlay(const Overlay &overlay, const SDL_FRect &place, const ScreenView &view, SDL_FPoint fixedShift = {0, 0},
+                 const std::function<void()> &between = nullptr, bool again = false)
 {
-    overlayDraws++;
-    if ((overlayDraws % 240) == 0) {
+    if (again && lastPictures.size() != overlay.shapes.size()) {
+        again = false;
+    }
+    if (!again) {
+        /* The last frame's textures free for this one's. */
+        for (const auto &[size, drawn] : drawnTextures) {
+            spareTextures.emplace(size, SpareTexture{drawn, overlayDraws});
+        }
+        drawnTextures.clear();
+        lastPictures.clear();
+    }
+    overlayDraws += again ? 0 : 1;
+    if (!again && (overlayDraws % 240) == 0) {
         for (auto entry = keptTextures.begin(); entry != keptTextures.end();) {
             if (overlayDraws - entry->second.used > 240) {
                 SDL_DestroyTexture(entry->second.texture);
@@ -1279,7 +1311,7 @@ void drawOverlay(const Overlay &overlay, const SDL_FRect &place, const ScreenVie
             }
         }
     }
-    if ((overlayDraws % SPARE_DRAWS) == 0) {
+    if (!again && (overlayDraws % SPARE_DRAWS) == 0) {
         for (auto entry = spareTextures.begin(); entry != spareTextures.end();) {
             if (overlayDraws - entry->second.used > SPARE_DRAWS) {
                 SDL_DestroyTexture(entry->second.texture);
@@ -1290,20 +1322,29 @@ void drawOverlay(const Overlay &overlay, const SDL_FRect &place, const ScreenVie
         }
     }
     if (overlay.shapes.empty()) {
+        if (between) {
+            between();
+        }
         return;
     }
     /* The pictures' pixels first, all sent at once before any draw. */
-    std::vector<SDL_Texture *> pictures;
-    for (const OverlayShape &shape : overlay.shapes) {
-        if (shape.kind == OverlayShape::PICTURE) {
-            pictures.push_back(shape.kept ? keptTexture(shape) : frameTexture(shape, &overlay.pixels[shape.first]));
+    if (!again) {
+        lastPictures.assign(overlay.shapes.size(), nullptr);
+        for (std::size_t i = 0; i < overlay.shapes.size(); i++) {
+            const OverlayShape &shape = overlay.shapes[i];
+            if (shape.kind == OverlayShape::PICTURE) {
+                lastPictures[i] =
+                    shape.kept ? keptTexture(shape) : frameTexture(shape, &overlay.pixels[shape.first]);
+            }
         }
+        sendPictures();
     }
-    sendPictures();
-    std::size_t pictureAt = 0;
+    const std::vector<SDL_Texture *> &pictures = lastPictures;
     const float scale = place.w / static_cast<float>(view.width);
-    const float left = place.x + (static_cast<float>(view.sides) * scale);
-    const float above = place.y + (static_cast<float>(view.top) * scale);
+    /* The world's shapes shifted with the world (the follow camera's), the
+     * screen's where they are. */
+    float left = place.x + (static_cast<float>(view.sides) * scale);
+    float above = place.y + (static_cast<float>(view.top) * scale);
     const auto at = [&](float x, float y) { return SDL_FPoint{left + (x * scale), above + (y * scale)}; };
     std::vector<SDL_Vertex> vertices;
     const auto corner = [&](SDL_FPoint point, SDL_FColor colour) {
@@ -1323,7 +1364,21 @@ void drawOverlay(const Overlay &overlay, const SDL_FRect &place, const ScreenVie
         }
     };
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    for (const OverlayShape &shape : overlay.shapes) {
+    for (int pass = 0; pass < 2; pass++) {
+    if (pass == 1) {
+        flush();
+        if (between) {
+            between();
+        }
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        left += fixedShift.x;
+        above += fixedShift.y;
+    }
+    for (std::size_t n = 0; n < overlay.shapes.size(); n++) {
+        const OverlayShape &shape = overlay.shapes[n];
+        if (shape.fixed != (pass == 1)) {
+            continue;
+        }
         const SDL_FColor colour = overlayColour(shape.colour);
         switch (shape.kind) {
         case OverlayShape::LINE: {
@@ -1383,7 +1438,7 @@ void drawOverlay(const Overlay &overlay, const SDL_FRect &place, const ScreenVie
             break;
         case OverlayShape::PICTURE: {
             flush();
-            SDL_Texture *picture = pictures[pictureAt++];
+            SDL_Texture *picture = pictures[n];
             if (picture == nullptr) {
                 break;
             }
@@ -1400,17 +1455,17 @@ void drawOverlay(const Overlay &overlay, const SDL_FRect &place, const ScreenVie
         }
         }
     }
-    flush();
-    /* This frame's textures free for the next's. */
-    for (const auto &[size, drawn] : drawnTextures) {
-        spareTextures.emplace(size, SpareTexture{drawn, overlayDraws});
     }
-    drawnTextures.clear();
+    flush();
 }
 
 /* The window thread's: the picture shown, not yet on the screen, and the
  * run's state over it unless without. */
-void drawScreen(bool withStatus)
+/* The picture's texture of the frame last drawn, to draw it again (again)
+ * without making it again. */
+SDL_Texture *lastPicture = nullptr;
+
+void drawScreen(bool withStatus, bool again = false)
 {
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
     SDL_RenderClear(renderer);
@@ -1430,24 +1485,77 @@ void drawScreen(bool withStatus)
             followPicture(pixelWidth, pixelHeight);
         }
     }
-    SDL_Texture *picture = shadedScreen(view);
+    SDL_Texture *picture = again ? lastPicture : nullptr;
+    if (picture == nullptr) {
+        again = false;
+        picture = shadedScreen(view);
+    }
     if (picture == nullptr) {
         if (!screenTexture(view)) {
             failure("no picture");
         }
         picture = texture;
     }
+    lastPicture = picture;
     const SDL_FRect place = picturePlace(framePlace(width, height, view.frameWidth, view.frameHeight), view);
-    pictureScaleX = place.w / static_cast<float>(view.width) / SDL_GetWindowPixelDensity(window);
-    pictureScaleY = place.h / static_cast<float>(view.height) / SDL_GetWindowPixelDensity(window);
+    /* The picture shown (the follow camera's margins not). */
+    const int shownWidth = view.width - (2 * view.margin);
+    const int shownHeight = view.height - view.statusRows - (2 * view.margin);
+    pictureScaleX = place.w / static_cast<float>(shownWidth) / SDL_GetWindowPixelDensity(window);
+    pictureScaleY = place.h / static_cast<float>(shownHeight) / SDL_GetWindowPixelDensity(window);
     /* A whole multiple both ways each pixel's own; else (200 rows as 240,
      * a size between) SDL's scaling for pixel art, sharp but even. */
     const int w = static_cast<int>(place.w);
     const int h = static_cast<int>(place.h);
-    const bool whole = w % view.width == 0 && h % view.height == 0 && w / view.width == h / view.height;
+    const bool whole = w % shownWidth == 0 && h % shownHeight == 0 && w / shownWidth == h / shownHeight;
     SDL_SetTextureScaleMode(picture, whole ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_PIXELART);
-    SDL_RenderTexture(renderer, picture, nullptr, &place);
-    drawOverlay(shown.overlay, place, view);
+    if (view.margin == 0U) {
+        SDL_RenderTexture(renderer, picture, nullptr, &place);
+        drawOverlay(shown.overlay, place, view);
+    } else {
+        /* The follow camera's: the whole picture, margins and all, shifted
+         * by the view's way off the scroll (to the window's pixels), shown
+         * within the frame's place; the status display's parts and the
+         * screen's shapes where they are. */
+        const float scale = place.w / static_cast<float>(shownWidth);
+        const float most = static_cast<float>(view.margin) - 1;
+        /* The view run on at its speed since the frame was handed (the
+         * window's clock, not the game's), up to two frames' worth. */
+        const float ticks =
+            std::clamp(std::chrono::duration<float>(std::chrono::steady_clock::now() - shown.handedAt).count() * 60.0F,
+                       0.0F, 2.0F);
+        const float shiftX = std::clamp(view.shiftX + (view.speedX * ticks), -most, most);
+        const float shiftY = std::clamp(view.shiftY + (view.speedY * ticks), -most, most);
+        /* The frame's rows (the status display's band below them not). */
+        const int frameRows = view.height - view.statusRows;
+        const SDL_FRect shifted{std::round(place.x - ((static_cast<float>(view.margin) + shiftX) * scale)),
+                                std::round(place.y - ((static_cast<float>(view.margin) + shiftY) * scale)),
+                                static_cast<float>(view.width) * scale, static_cast<float>(frameRows) * scale};
+        const SDL_FRect frameRect{0, 0, static_cast<float>(view.width), static_cast<float>(frameRows)};
+        const SDL_FPoint fixedShift{place.x - (static_cast<float>(view.margin) * scale) - shifted.x,
+                                    place.y - (static_cast<float>(view.margin) * scale) - shifted.y};
+        const SDL_Rect clip{static_cast<int>(place.x), static_cast<int>(place.y), w, h};
+        SDL_SetRenderClipRect(renderer, &clip);
+        SDL_RenderTexture(renderer, picture, &frameRect, &shifted);
+        /* The status display's parts: from their band below the frame
+         * (video.h's statusRows), where they belong. */
+        const auto status = [&]() {
+            SDL_SetTextureBlendMode(picture, SDL_BLENDMODE_NONE);
+            for (int k = 0; k < view.statusCount; k++) {
+                const ScreenBox &box = view.status[k];
+                const SDL_FRect part{static_cast<float>(box.left), static_cast<float>(box.top),
+                                     static_cast<float>(box.right - box.left + 1),
+                                     static_cast<float>(box.bottom - box.top + 1)};
+                const SDL_FRect to{place.x + ((part.x - static_cast<float>(view.margin)) * scale),
+                                   place.y + ((static_cast<float>(view.statusAt[k]) - static_cast<float>(view.margin)) *
+                                              scale),
+                                   part.w * scale, part.h * scale};
+                SDL_RenderTexture(renderer, picture, &part, &to);
+            }
+        };
+        drawOverlay(shown.overlay, shifted, view, fixedShift, status, again);
+        SDL_SetRenderClipRect(renderer, nullptr);
+    }
     if (withStatus) {
         drawStatus(shown.status, framePlace(width, height, view.frameWidth, view.frameHeight));
         drawFps(framePlace(width, height, view.frameWidth, view.frameHeight));
@@ -1721,10 +1829,27 @@ bool windowEvent(const SDL_Event &event, bool &redraw)
  * picture shown when there is a new one. */
 void keepWindow()
 {
+    /* The follow camera's view gliding (the frame shown has its margin and
+     * a speed): drawn again at each of the display's refreshes, run on by
+     * the window's clock between the game's frames (drawScreen), the
+     * showing kept to the refreshes while the margin is on. */
+    bool synced = false;
+    bool syncHeld = false;
     for (;;) {
+        const bool margined = window != nullptr && shown.picture && shown.view.margin != 0U;
+        const bool gliding = margined && (shown.view.speedX != 0 || shown.view.speedY != 0);
+        if (window != nullptr && margined != synced) {
+            synced = margined;
+            syncHeld = SDL_SetRenderVSync(renderer, synced ? 1 : 0) && synced;
+        }
+        /* No refreshes to wait for (a renderer without them): a
+         * millisecond's rest between the draws, not a spin. */
+        if (gliding && !syncHeld) {
+            SDL_Delay(1);
+        }
         bool redraw = false;
         SDL_Event event;
-        if (SDL_WaitEventTimeout(&event, 100)) {
+        if (SDL_WaitEventTimeout(&event, gliding ? 0 : 100)) {
             do {
                 if (windowEvent(event, redraw)) {
                     return;
@@ -1742,8 +1867,8 @@ void keepWindow()
         if (newFrame) {
             countFrame();
         }
-        if ((window != nullptr) && (newFrame || redraw)) {
-            drawScreen(true);
+        if ((window != nullptr) && (newFrame || redraw || gliding)) {
+            drawScreen(true, !newFrame && !redraw);
             SDL_RenderPresent(renderer);
         }
     }

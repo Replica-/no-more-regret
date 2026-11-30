@@ -6,6 +6,7 @@
 #include "control.h"
 #include "crusys.h"
 #include "dispatch.h"
+#include "follow.h"
 #include "gumpshap.h"
 #include "item.h"
 #include "itemdata.h"
@@ -42,6 +43,15 @@ void SnapProcess::run()
 {
     if (worldActive == 0U) {
         holdsCamera = 0;
+        return;
+    }
+    /* The port's follow camera: no fixed views (follow.h). The egg is
+     * looked for again when it is turned off. */
+    if (followCameraOn()) {
+        holdsCamera = 0;
+        currentEgg = 0;
+        area.left = 0;
+        area.right = -1;
         return;
     }
     if (area.right < 0) {

@@ -67,6 +67,12 @@ int frameWidth = SCREEN_WIDTH;
 int frameHeight = SCREEN_HEIGHT;
 int frameLeft = 0;
 int frameTop = 0;
+/* The light is soft (its reach 14 to 54 pixels): worked out a pixel of
+ * the light for COARSE x COARSE of the frame's, the pictures scaled up
+ * smooth by the graphics card; the light's columns and rows. */
+const int COARSE = 2;
+int lightWidth = SCREEN_WIDTH / COARSE;
+int lightHeight = SCREEN_HEIGHT / COARSE;
 /* The pictures laid over: the shade (blended), or with the hardware
  * scene the light the screen is multiplied by and the glow added to it. */
 std::uint32_t multiplied[MOST_PIXELS];
@@ -85,7 +91,9 @@ int statusCount = 0;
 void findStatus()
 {
     statusCount = 0;
-    if (statusShown == 0U) {
+    /* With the follow camera's margin the world under the parts is lit,
+     * the parts shown over it (video.h's statusRows). */
+    if (statusShown == 0U || screenViewMargin() != 0U) {
         return;
     }
     const int down = wideStatusDown();
@@ -116,15 +124,23 @@ u8 scratch[SCRATCH * SCRATCH];
 const Glow &glowOf(u16 shape, u16 frame)
 {
     const u32 key = (static_cast<u32>(shape) << 16) | frame;
-    u32 slot = (key * 2654435761U) % GLOWS;
-    for (int probe = 0; probe < 8; probe++) {
+    const u32 slot = (key * 2654435761U) % GLOWS;
+    u32 empty = slot;
+    bool emptyFound = false;
+    for (u32 probe = 0; probe < 8; probe++) {
         const Glow &found = glowCache[(slot + probe) % GLOWS];
         if (found.key == key + 1) {
             return found;
         }
+        if (!emptyFound && found.key == 0U) {
+            empty = (slot + probe) % GLOWS;
+            emptyFound = true;
+        }
     }
-    /* Not kept: drawn alone and counted, in its first slot. */
-    Glow &glow = glowCache[slot];
+    /* Not kept: drawn alone and counted, in the first free slot of its
+     * probes (else its first: two frames on one slot would each draw
+     * again every frame). */
+    Glow &glow = glowCache[empty];
     glow = Glow{key + 1, 0, 0, 0, 0};
     ShapeFrame *image = cachedShapeFrame(shape, frame);
     if (image == nullptr) {
@@ -173,14 +189,15 @@ const Glow &glowOf(u16 shape, u16 frame)
 void lightAt(float x, float y, float strength, std::uint32_t colour, float reach)
 {
     strength = std::min(1.0F, strength);
-    const float centreX = x + static_cast<float>(frameLeft);
-    const float centreY = y + static_cast<float>(frameTop);
-    const float across = reach;
-    const float down = reach / 2;
+    /* In the light's pixels (COARSE of the frame's). */
+    const float centreX = (x + static_cast<float>(frameLeft)) / COARSE;
+    const float centreY = (y + static_cast<float>(frameTop)) / COARSE;
+    const float across = reach / COARSE;
+    const float down = reach / 2 / COARSE;
     const int left = std::max(0, static_cast<int>(centreX - across));
-    const int right = std::min(frameWidth - 1, static_cast<int>(centreX + across));
+    const int right = std::min(lightWidth - 1, static_cast<int>(centreX + across));
     const int top = std::max(0, static_cast<int>(centreY - down));
-    const int bottom = std::min(frameHeight - 1, static_cast<int>(centreY + down));
+    const int bottom = std::min(lightHeight - 1, static_cast<int>(centreY + down));
     for (int py = top; py <= bottom; py++) {
         const float dy = (static_cast<float>(py) + 0.5F - centreY) / down;
         for (int px = left; px <= right; px++) {
@@ -190,7 +207,7 @@ void lightAt(float x, float y, float strength, std::uint32_t colour, float reach
                 continue;
             }
             const auto value = static_cast<u8>(strength * left2 * left2 * 255);
-            const std::size_t at = (static_cast<std::size_t>(py) * frameWidth) + px;
+            const std::size_t at = (static_cast<std::size_t>(py) * lightWidth) + px;
             if (value > light[at]) {
                 light[at] = value;
                 tint[at] = colour;
@@ -211,7 +228,7 @@ void glowAt(float x, float y, i16 count, std::uint32_t colour)
  * light colours. */
 void glows()
 {
-    std::fill_n(light, static_cast<std::size_t>(frameWidth) * frameHeight, static_cast<u8>(0));
+    std::fill_n(light, static_cast<std::size_t>(lightWidth) * lightHeight, static_cast<u8>(0));
     u16 middleX;
     u16 middleY;
     screenToMap(SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2, &middleX, &middleY);
@@ -269,13 +286,38 @@ void glows()
  * nothing lights, the art's own where the light is full) and the light's
  * colour added over it as a glow, by the graphics card; else the shade,
  * blended. The status display's parts left as they are. */
+/* The multiplier of a colour's component at a light (lit) of a tint's
+ * component, and the glow's strength at a light: worked out once. */
+struct LightTables {
+    u8 times[256][256];
+    u8 glow[256];
+};
+const LightTables &lightTables()
+{
+    static const LightTables tables = [] {
+        LightTables made{};
+        const auto dark = static_cast<int>(255 - SHADE);
+        for (int lit = 0; lit < 256; lit++) {
+            const int level = dark + (((255 - dark) * lit) / 255);
+            for (int component = 0; component < 256; component++) {
+                const int mixed = 255 - ((lit * TINTED * (255 - component)) / (255 * 256));
+                made.times[lit][component] = static_cast<u8>((level * mixed) / 255);
+            }
+            made.glow[lit] = static_cast<u8>((lit * GLOW) / 255);
+        }
+        return made;
+    }();
+    return tables;
+}
+
 void layLight()
 {
     const bool hardware = hardwareSetting();
+    const LightTables &tables = lightTables();
     const auto dark = static_cast<int>(255 - SHADE);
     const std::uint32_t unlit = hardware ? (static_cast<std::uint32_t>(dark) * 0x01010100U) | 0xffU
                                          : static_cast<std::uint32_t>(SHADE);
-    const std::size_t pixels = static_cast<std::size_t>(frameWidth) * frameHeight;
+    const std::size_t pixels = static_cast<std::size_t>(lightWidth) * lightHeight;
     for (std::size_t at = 0; at < pixels; at++) {
         const int lit = light[at];
         if (lit == 0) {
@@ -287,36 +329,38 @@ void layLight()
             multiplied[at] = static_cast<std::uint32_t>(SHADE * static_cast<float>(255 - lit) / 255);
             continue;
         }
-        const int level = dark + (((255 - dark) * lit) / 255);
         const std::uint32_t colour = tint[at];
-        std::uint32_t times = 0xffU;
-        for (int k = 0; k < 3; k++) {
-            const auto component = static_cast<int>((colour >> (16 - (8 * k))) & 0xffU);
-            const int mixed = 255 - ((lit * TINTED * (255 - component)) / (255 * 256));
-            times |= static_cast<std::uint32_t>((level * mixed) / 255) << (24 - (8 * k));
-        }
-        multiplied[at] = times;
-        added[at] = (colour << 8) | static_cast<std::uint32_t>((lit * GLOW) / 255);
+        const u8 *const row = tables.times[lit];
+        multiplied[at] = static_cast<std::uint32_t>(row[(colour >> 16) & 0xffU]) << 24 |
+                         static_cast<std::uint32_t>(row[(colour >> 8) & 0xffU]) << 16 |
+                         static_cast<std::uint32_t>(row[colour & 0xffU]) << 8 | 0xffU;
+        added[at] = (colour << 8) | tables.glow[lit];
     }
+    /* The status display's parts unlit: the light's pixels within them. */
     for (int i = 0; i < statusCount; i++) {
         const Rect &box = statusBoxes[i];
-        for (int y = std::max<int>(0, box.top); y <= std::min(frameHeight - 1, static_cast<int>(box.bottom)); y++) {
-            for (int x = std::max<int>(0, box.left); x <= std::min(frameWidth - 1, static_cast<int>(box.right)); x++) {
-                const std::size_t at = (static_cast<std::size_t>(y) * frameWidth) + x;
+        const int fromY = std::max<int>(0, (box.top + COARSE - 1) / COARSE);
+        const int toY = std::min(lightHeight - 1, (static_cast<int>(box.bottom) + 1) / COARSE - 1);
+        const int fromX = std::max<int>(0, (box.left + COARSE - 1) / COARSE);
+        const int toX = std::min(lightWidth - 1, (static_cast<int>(box.right) + 1) / COARSE - 1);
+        for (int y = fromY; y <= toY; y++) {
+            for (int x = fromX; x <= toX; x++) {
+                const std::size_t at = (static_cast<std::size_t>(y) * lightWidth) + x;
                 multiplied[at] = hardware ? 0xffffffffU : 0U;
                 added[at] = 0;
             }
         }
     }
+    /* Over the light's whole pixels of the frame, scaled up smooth. */
     const auto left = static_cast<float>(-frameLeft);
     const auto top = static_cast<float>(-frameTop);
-    const auto width = static_cast<float>(frameWidth);
-    const auto height = static_cast<float>(frameHeight);
+    const auto width = static_cast<float>(lightWidth * COARSE);
+    const auto height = static_cast<float>(lightHeight * COARSE);
     if (hardware) {
-        overlayPictureAs(multiplied, frameWidth, frameHeight, left, top, width, height, OverlayBlend::MULTIPLY, true);
-        overlayPictureAs(added, frameWidth, frameHeight, left, top, width, height, OverlayBlend::ADD, true);
+        overlayPictureAs(multiplied, lightWidth, lightHeight, left, top, width, height, OverlayBlend::MULTIPLY, false);
+        overlayPictureAs(added, lightWidth, lightHeight, left, top, width, height, OverlayBlend::ADD, false);
     } else {
-        overlayPictureAs(multiplied, frameWidth, frameHeight, left, top, width, height, OverlayBlend::BLEND, true);
+        overlayPictureAs(multiplied, lightWidth, lightHeight, left, top, width, height, OverlayBlend::BLEND, false);
     }
 }
 
@@ -341,6 +385,8 @@ void drawLighting()
     frameHeight = std::min<int>(screenWideHeight(), TALL_FRAME_MOST);
     frameLeft = (frameWidth - SCREEN_WIDTH) / 2;
     frameTop = (frameHeight - SCREEN_HEIGHT) / 2;
+    lightWidth = (frameWidth + COARSE - 1) / COARSE;
+    lightHeight = (frameHeight + COARSE - 1) / COARSE;
     findStatus();
     glows();
     layLight();

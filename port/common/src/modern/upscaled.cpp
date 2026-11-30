@@ -394,6 +394,12 @@ void drawUpscaled(bool silencer)
                                        static_cast<i16>(part.area.bottom + down + frameTop));
         }
     }
+    /* With the follow camera's margin the window shows the world under the
+     * parts (shifted) and the parts over it (video.h's statusRows): the
+     * world's frames upscaled there too. */
+    if (screenViewMargin() != 0U) {
+        movedCount = 0;
+    }
     /* What the frame shows at its column and row: -1 for none. */
     int movedTop = frameHeight;
     for (int m = 0; m < movedCount; m++) {

@@ -23,13 +23,22 @@ struct KeptPicture {
 std::unordered_map<std::uint32_t, KeptPicture> keptPictures;
 std::uint64_t gatherings = 0;
 const std::uint64_t FORGET = 120;
+/* The shapes added now are the screen's (overlayScreenFixed). */
+bool fixedNow = false;
 
 void add(const OverlayShape &shape)
 {
     if (gathering != nullptr) {
         gathering->shapes.push_back(shape);
+        gathering->shapes.back().fixed = fixedNow;
     }
 }
+}
+
+void overlayScreenFixed(bool on)
+{
+    const SystemSide systemSide;
+    fixedNow = on;
 }
 
 void overlayAction(void (*draw)())
@@ -135,11 +144,13 @@ void gatherOverlay(Overlay &overlay)
         std::erase_if(keptPictures, [](const auto &entry) { return gatherings - entry.second.used > FORGET; });
     }
     gathering = &overlay;
+    fixedNow = false;
     {
         const GameSide gameSide;
         drawAction();
     }
     gathering = nullptr;
+    fixedNow = false;
 }
 
 namespace {

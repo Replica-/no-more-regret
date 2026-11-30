@@ -30,6 +30,7 @@
 #include "spmgr.h"
 #include "pathwalk.h"
 #include "jump.h"
+#include "follow.h"
 #include "systimer.h"
 #include "type.h"
 #include "itemdam.h"
@@ -368,14 +369,25 @@ bool pointerMode()
     return npc.isValid() && npc.isDead() == 0U && (!npc.isSilencer() || controlledNpc.held == 0U);
 }
 
-i16 pointerScreenX()
+i16 pointerShownX()
 {
     return mouseCtl != nullptr ? static_cast<i16>(mouseCtl->pointerX - reach.left) : 0;
 }
 
-i16 pointerScreenY()
+i16 pointerShownY()
 {
     return mouseCtl != nullptr ? static_cast<i16>(mouseCtl->pointerY - reach.top) : 0;
+}
+
+i16 pointerScreenX()
+{
+    /* The world under it, where the follow camera shows it (follow.h). */
+    return static_cast<i16>(pointerShownX() + followShiftX());
+}
+
+i16 pointerScreenY()
+{
+    return static_cast<i16>(pointerShownY() + followShiftY());
 }
 
 bool pointerClicksAtOnce()
@@ -400,8 +412,9 @@ void pointerReach(bool frame)
     }
     Reach wanted{};
     if (frame) {
-        wanted.width = static_cast<i16>(screenWideWidth());
-        wanted.height = static_cast<i16>(screenWideHeight());
+        /* The frame shown, not the follow camera's margins. */
+        wanted.width = static_cast<i16>(screenShownWidth());
+        wanted.height = static_cast<i16>(screenShownHeight());
         wanted.left = static_cast<i16>((wanted.width - SCREEN_WIDTH) / 2);
         wanted.top = static_cast<i16>((wanted.height - SCREEN_HEIGHT) / 2);
     }
@@ -417,8 +430,8 @@ void pointerReach(bool frame)
         return;
     }
     /* The pointer kept where it is on the screen. */
-    const i16 x = pointerScreenX();
-    const i16 y = pointerScreenY();
+    const i16 x = pointerShownX();
+    const i16 y = pointerShownY();
     reach = wanted;
     if (frame) {
         inputMouseXRange(0, static_cast<i16>((wanted.width - 1) * 2));

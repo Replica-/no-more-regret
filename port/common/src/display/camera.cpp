@@ -10,6 +10,7 @@
 #include "egg.h"
 #include "file.h"
 #include "flicplay.h"
+#include "follow.h"
 #include "gametime.h"
 #include "gumpfont.h"
 #include "host.h"
@@ -671,6 +672,9 @@ void Camera::flush()
     if (mapDrawing == 0U) {
         return;
     }
+    /* The port's follow camera's step, before the frame is drawn
+     * (follow.h). */
+    followBeforeDraw();
     ensureNodes();
     if (showItemBoxes != lastItemBoxes) {
         screenValid = 0;

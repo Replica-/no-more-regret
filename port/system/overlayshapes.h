@@ -31,6 +31,9 @@ struct OverlayShape {
     std::shared_ptr<const std::vector<std::uint32_t>> kept = nullptr;
     std::uint32_t key = 0;
     std::uint32_t version = 0;
+    /* The screen's, not shifted with the world (overlay.h's
+     * overlayScreenFixed). */
+    bool fixed = false;
 };
 
 struct Overlay {

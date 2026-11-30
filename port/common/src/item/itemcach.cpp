@@ -36,6 +36,7 @@
 #include "dispatch.h"
 #include "input.h"
 #include "host.h"
+#include "follow.h"
 
 u16 popEthereal();
 
@@ -1044,7 +1045,8 @@ void popToCoords(u16 x, u16 y, u8 z)
     } else if ((itemFlags[item] & ITEM_FAST_AREA) == 0) {
         placed.enterFastArea();
     }
-    if ((snapProcess->holdsCamera == 0U) && item == movedActor && followedItem == movedActor) {
+    /* The port's follow camera moves it itself (follow.h). */
+    if ((snapProcess->holdsCamera == 0U) && item == movedActor && followedItem == movedActor && !followCameraOn()) {
         i16 screenX;
         i16 screenY;
         i16 dx;

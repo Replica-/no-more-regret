@@ -8,6 +8,7 @@
 #include "control.h"
 #include "pointer.h"
 #include "death.h"
+#include "follow.h"
 #include "control_game.h"
 #include "animcach.h"
 #include "imported.h"
@@ -638,6 +639,8 @@ void Controller::run()
     deathTick();
     /* The port's pointer mode (pointer.h). */
     pointerTick();
+    /* The port's follow camera (follow.h). */
+    followTick();
 }
 
 void Controller::event(u32 event, EventData data)

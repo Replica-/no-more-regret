@@ -54,6 +54,26 @@ u16 sidesHeight = 0;
 /* The screen's boxes shown at the frame's bottom (screenShowFrame). */
 std::vector<ScreenBox> movedBoxes;
 std::vector<u8> widePicture;
+/* The follow camera's margin and the view's shift and speed (256ths of a
+ * pixel, a 60th of a second), the game thread's (screen.h). */
+std::atomic<u16> viewMargin{0};
+std::int32_t shiftX = 0;
+std::int32_t shiftY = 0;
+std::int32_t speedX = 0;
+std::int32_t speedY = 0;
+
+/* The frame shown: the wide screen's, no more than leaves room for the
+ * margins within the widest and tallest frame. */
+u16 shownWidth()
+{
+    const int most = static_cast<int>(WIDE_MOST) - (2 * viewMargin);
+    return static_cast<u16>(std::max<int>(SCREEN_WIDTH, std::min<int>(wideWidth, most)) & ~1);
+}
+u16 shownHeight()
+{
+    const int most = static_cast<int>(TALL_MOST) - (2 * viewMargin);
+    return static_cast<u16>(std::max<int>(SCREEN_HEIGHT, std::min<int>(wideHeight, most)) & ~1);
+}
 
 void writeScreenAtExit()
 {
@@ -270,7 +290,40 @@ u8 screenWide()
 u16 screenWideWidth()
 {
     const SystemSide systemSide;
-    return wideMode != 0U ? wideWidth.load() : static_cast<u16>(SCREEN_WIDTH);
+    return wideMode != 0U ? static_cast<u16>(shownWidth() + (2 * viewMargin)) : static_cast<u16>(SCREEN_WIDTH);
+}
+
+u16 screenShownWidth()
+{
+    const SystemSide systemSide;
+    return wideMode != 0U ? shownWidth() : static_cast<u16>(SCREEN_WIDTH);
+}
+
+u16 screenShownHeight()
+{
+    const SystemSide systemSide;
+    return wideMode != 0U ? shownHeight() : static_cast<u16>(SCREEN_HEIGHT);
+}
+
+void screenSetViewMargin(u16 margin)
+{
+    const SystemSide systemSide;
+    viewMargin = margin;
+}
+
+u16 screenViewMargin()
+{
+    const SystemSide systemSide;
+    return wideMode != 0U ? viewMargin.load() : static_cast<u16>(0);
+}
+
+void screenSetViewShift(std::int32_t x, std::int32_t y, std::int32_t speedAcross, std::int32_t speedDown)
+{
+    const SystemSide systemSide;
+    shiftX = x;
+    shiftY = y;
+    speedX = speedAcross;
+    speedY = speedDown;
 }
 
 u16 wideFrameWidth()
@@ -318,7 +371,7 @@ u8 wideZoomNow()
 u16 screenWideHeight()
 {
     const SystemSide systemSide;
-    return wideMode != 0U ? wideHeight.load() : static_cast<u16>(SCREEN_HEIGHT);
+    return wideMode != 0U ? static_cast<u16>(shownHeight() + (2 * viewMargin)) : static_cast<u16>(SCREEN_HEIGHT);
 }
 
 void screenShowSides(const u8 *pixels, u16 width)
@@ -341,7 +394,7 @@ void screenShowFrame(const u8 *pixels, u16 width, u16 height, const ScreenBox *m
     sidesHeight = height;
 }
 
-bool viewWideScreen(ScreenView &view)
+bool viewWideScreen(ScreenView &view, bool withMargin)
 {
     if (!viewScreen(view)) {
         return false;
@@ -349,10 +402,13 @@ bool viewWideScreen(ScreenView &view)
     if (wideMode == 0U) {
         return true;
     }
-    const u16 width = wideWidth;
-    const u16 height = wideHeight;
-    view.frameWidth = width;
-    view.frameHeight = height;
+    const u16 margin = viewMargin;
+    const u16 shownW = shownWidth();
+    const u16 shownH = shownHeight();
+    const u16 width = static_cast<u16>(shownW + (2 * margin));
+    const u16 height = static_cast<u16>(shownH + (2 * margin));
+    view.frameWidth = shownW;
+    view.frameHeight = shownH;
     if (video.mode != VESA_640X480 || sidesWidth != width || sidesHeight != height) {
         return true;
     }
@@ -364,8 +420,23 @@ bool viewWideScreen(ScreenView &view)
                     SCREEN_WIDTH);
     }
     /* The boxes moved to the bottom: the frame's pixels where they were,
-     * the screen's at the bottom. */
-    const std::size_t down = height - SCREEN_HEIGHT;
+     * the screen's at the bottom of the frame shown (above the margin).
+     * The window's with the margin (which it shifts): the world left there,
+     * the boxes in rows of their own below the picture (a band from the
+     * highest box's top), which the window shows where they belong, not
+     * shifted. */
+    const std::size_t down = top + ((shownH - SCREEN_HEIGHT) / 2U);
+    const bool band = withMargin && margin != 0U && !movedBoxes.empty();
+    int bandTop = SCREEN_HEIGHT;
+    int bandBottom = -1;
+    for (const ScreenBox &box : movedBoxes) {
+        bandTop = std::min<int>(bandTop, std::max<int>(box.top, 0));
+        bandBottom = std::max<int>(bandBottom, std::min<int>(box.bottom, SCREEN_HEIGHT - 1));
+    }
+    const int bandRows = band && bandBottom >= bandTop ? bandBottom - bandTop + 1 : 0;
+    if (bandRows != 0) {
+        widePicture.resize(static_cast<std::size_t>(width) * (height + bandRows), 0);
+    }
     for (const ScreenBox &box : movedBoxes) {
         const int left = std::max<int>(box.left, 0);
         const int right = std::min<int>(box.right, SCREEN_WIDTH - 1);
@@ -374,7 +445,8 @@ bool viewWideScreen(ScreenView &view)
             const std::size_t at = ((y + top) * width) + side + static_cast<std::size_t>(left);
             const auto columns = static_cast<std::size_t>(right - left + 1);
             std::memcpy(widePicture.data() + at, sides.data() + at, columns);
-            std::memcpy(widePicture.data() + ((y + down) * width) + side + static_cast<std::size_t>(left),
+            const std::size_t row = bandRows != 0 ? height + static_cast<std::size_t>(y - bandTop) : y + down;
+            std::memcpy(widePicture.data() + (row * width) + side + static_cast<std::size_t>(left),
                         svgaFramebuffer + (static_cast<std::size_t>(y) * SCREEN_WIDTH) + left, columns);
         }
     }
@@ -385,6 +457,40 @@ bool viewWideScreen(ScreenView &view)
     view.sides = static_cast<u16>(side);
     view.top = static_cast<u16>(top);
     view.dimmed = wideMode == 2;
+    if (margin == 0U) {
+        return true;
+    }
+    if (!withMargin) {
+        /* The frame shown alone, the margins' rows and columns left out. */
+        view.pixels = widePicture.data() + (static_cast<std::size_t>(margin) * width) + margin;
+        view.width = shownW;
+        view.height = shownH;
+        view.sides = static_cast<u16>(side - margin);
+        view.top = static_cast<u16>(top - margin);
+        return true;
+    }
+    view.margin = margin;
+    view.shiftX = static_cast<float>(shiftX) / 256;
+    view.shiftY = static_cast<float>(shiftY) / 256;
+    view.speedX = static_cast<float>(speedX) / 256;
+    view.speedY = static_cast<float>(speedY) / 256;
+    view.statusCount = 0;
+    view.statusRows = static_cast<u16>(bandRows);
+    view.height = static_cast<u16>(height + bandRows);
+    for (const ScreenBox &box : movedBoxes) {
+        if (view.statusCount == ScreenView::STATUS_BOXES || bandRows == 0) {
+            break;
+        }
+        /* Where each is in the band, and where it is shown on the frame. */
+        const auto inBand = static_cast<std::int16_t>(height + std::max<int>(box.top, 0) - bandTop);
+        const auto rows = static_cast<std::int16_t>(std::min<int>(box.bottom, SCREEN_HEIGHT - 1) -
+                                                    std::max<int>(box.top, 0));
+        view.status[view.statusCount] = {static_cast<std::int16_t>(box.left + side), inBand,
+                                         static_cast<std::int16_t>(box.right + side),
+                                         static_cast<std::int16_t>(inBand + rows)};
+        view.statusAt[view.statusCount] = static_cast<std::int16_t>(std::max<int>(box.top, 0) + down);
+        view.statusCount++;
+    }
     return true;
 }
 

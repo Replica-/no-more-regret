@@ -2,6 +2,7 @@
 #include "hud.h"
 #include "effects.h"
 #include "enhancements.h"
+#include "follow.h"
 #include "host.h"
 #include "gamestate.h"
 #include "camera.h"
@@ -342,10 +343,16 @@ void walkMarker()
 void drawHud()
 {
     hostShowFps(fpsSetting());
+    /* The follow camera's shift for this frame (follow.h). */
+    followPublish();
     noteSeeThrough();
     if (worldActive != 0U) {
         noteSeen();
     }
+    /* The port's screens and the pointer are the screen's shapes
+     * (platform/overlay.h's overlayScreenFixed), not shifted with the world
+     * by the follow camera; the rest the world's. */
+    overlayScreenFixed(true);
     if (drawColours()) {
         return;
     }
@@ -355,6 +362,7 @@ void drawHud()
         drawMenuPointer();
         return;
     }
+    overlayScreenFixed(false);
     drawUpscaled(false);
     drawColoursLayer();
     drawUpscaled(true);
@@ -369,7 +377,8 @@ void drawHud()
         /* The pointer always shown over the world played (the Silencer
          * held, hit down, dying), the arrow. */
         if (pointerSetting() && worldActive != 0U && worldFrozen == 0U) {
-            arrowCursor(static_cast<float>(pointerScreenX()), static_cast<float>(pointerScreenY()), 0);
+            overlayScreenFixed(true);
+            arrowCursor(static_cast<float>(pointerShownX()), static_cast<float>(pointerShownY()), 0);
         }
         return;
     }
@@ -381,15 +390,17 @@ void drawHud()
     if (worldFrozen != 0U) {
         return;
     }
-    const float x = static_cast<float>(pointerScreenX());
-    const float y = static_cast<float>(pointerScreenY());
+    const float x = static_cast<float>(pointerShownX());
+    const float y = static_cast<float>(pointerShownY());
     const u16 item = pointerItemUnder(pointerScreenX(), pointerScreenY());
     const int badge = item == 0U ? 0 : pointerItemInReach(item) ? 1 : 2;
     if (pointerWeaponOut()) {
         const bool hits = aimMarks();
+        overlayScreenFixed(true);
         targetCursor(x, y, badge, hits);
         return;
     }
+    overlayScreenFixed(true);
     arrowCursor(x, y, badge);
 }
 
@@ -405,7 +416,7 @@ void drawMenuPointer()
     if (mouseCtl != nullptr) {
         /* On the screen, as the gumps' events have it: over the world the
          * pointer's place is the wide frame's (pointer.h's reach). */
-        arrowCursor(static_cast<float>(pointerScreenX()), static_cast<float>(pointerScreenY()), 0);
+        arrowCursor(static_cast<float>(pointerShownX()), static_cast<float>(pointerShownY()), 0);
     }
 }
 

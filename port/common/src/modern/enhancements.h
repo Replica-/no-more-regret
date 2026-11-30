@@ -26,6 +26,8 @@ void setHardwareSetting(bool on);
 /* The frames a second shown at the window's top right (host.h's
  * hostShowFps, on by default). */
 [[nodiscard]] bool fpsSetting();
+/* The follow camera (follow.h, off by default). */
+[[nodiscard]] bool followCameraSetting();
 /* Their lines of enhanced.cfg, and a line read: true when it was one of
  * theirs. */
 [[nodiscard]] std::string enhancementsText();

@@ -17,6 +17,12 @@
 /* The game's function that draws the overlay, or 0 for none. */
 void overlayAction(void (*draw)());
 
+/* The shapes drawn from now on in this frame are the screen's (on), the
+ * pointer, a screen over the world, not the world's: with the follow
+ * camera's shift (screen.h's screenSetViewShift) the window shows the
+ * world's shapes shifted with the world, the screen's where they are. The
+ * world's at each frame's start. */
+void overlayScreenFixed(bool on);
 /* A line from x0,y0 to x1,y1, width pixels of the screen wide. */
 void overlayLine(float x0, float y0, float x1, float y1, float width, std::uint32_t colour);
 /* A box filled, w x h from x,y. */

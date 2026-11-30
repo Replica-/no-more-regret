@@ -422,7 +422,8 @@ const u8 *wideSidesPixels(int *width, int *height)
 
 int wideStatusDown()
 {
-    const int height = screenWideHeight();
+    /* The frame shown's bottom (the follow camera's margin below it). */
+    const int height = screenShownHeight();
     if (statusShown == 0U || height - SCREEN_HEIGHT < STATUS_MOVED_ROOM || covered) {
         return 0;
     }

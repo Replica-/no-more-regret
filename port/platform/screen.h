@@ -70,6 +70,21 @@ std::uint16_t screenWideHeight();
  * 1 to 4 (a larger frame, more of the world). */
 void screenSetZoom(std::uint8_t zoom);
 std::uint8_t screenZoom();
+/* The follow camera's (the port's modern/follow.h): margin pixels of the
+ * world drawn round each side of the frame the window shows, so that the
+ * window can show the frame shifted by a part of the camera's way between
+ * the game's frames; screenWideWidth and screenWideHeight are the frame
+ * drawn, the margins in, screenShownWidth and screenShownHeight the frame
+ * shown (the same without a margin, and 640x480 with the wide screen off,
+ * which has none). The shift is how far the view is off the scroll (the
+ * world shown moved left and up by it) and how fast it goes, in 256ths of a
+ * pixel and of a pixel a 60th of a second, for the next frame handed; the
+ * window runs it on by the speed until the frame after. */
+void screenSetViewMargin(std::uint16_t margin);
+std::uint16_t screenViewMargin();
+void screenSetViewShift(std::int32_t x, std::int32_t y, std::int32_t speedX, std::int32_t speedY);
+std::uint16_t screenShownWidth();
+std::uint16_t screenShownHeight();
 /* A box of the 640x480 screen, its corners included. */
 struct ScreenBox {
     std::int16_t left, top, right, bottom;

@@ -48,6 +48,26 @@ struct ScreenView {
      * resolution). */
     u16 frameHeight = SCREEN_HEIGHT;
     u16 top = 0;
+    /* The follow camera's (screen.h's screenSetViewMargin), in a view with
+     * its margin kept (viewWideScreen's withMargin): the world's columns and
+     * rows round each side of the frame the window shows (the pixels are
+     * that much wider and taller than frameWidth x frameHeight); where the
+     * view is off the scroll and how fast it goes (screenSetViewShift); and
+     * the status display's parts, in statusRows rows of their own below the
+     * frame (in the pixels, height counting them), the world left under
+     * where they belong, and the row of the
+     * frame each is shown at (its column its own), which the window shows
+     * not shifted. */
+    u16 margin = 0;
+    float shiftX = 0;
+    float shiftY = 0;
+    float speedX = 0;
+    float speedY = 0;
+    static constexpr int STATUS_BOXES = 8;
+    ScreenBox status[STATUS_BOXES] = {};
+    std::int16_t statusAt[STATUS_BOXES] = {};
+    int statusCount = 0;
+    u16 statusRows = 0;
 };
 bool viewScreen(ScreenView &view);
 /* The port's wide screen (screen.h's screenSetWide): its width for 480
@@ -70,8 +90,10 @@ u8 wideZoomNow();
 u16 wideFrameWidth();
 u8 wideModeNow();
 /* The screen as the window shows it: viewScreen's, and with the wide
- * screen on its frame, with the sides the game drew around mode 101h's. */
-bool viewWideScreen(ScreenView &view);
+ * screen on its frame, with the sides the game drew around mode 101h's.
+ * With the follow camera's margin, the frame shown cut out of it (rows of
+ * the whole apart), unless withMargin (the window's, which shifts it). */
+bool viewWideScreen(ScreenView &view, bool withMargin = false);
 /* The pixel at x, y of a view as red, green and blue of 8 bits
  * (0xRRGGBB): 16-bit colours with their top bits again below, as the
  * palette's 6 bits are. */
