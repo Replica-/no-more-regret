@@ -2,6 +2,33 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "▶️  Play No Regret",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/build/port/crusader-port.exe",
+            "args": [],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/cd/noregret",
+            "environment": [
+                {
+                    "name": "PATH",
+                    "value": "D:/development/msys64/ucrt64/bin;${env:PATH}"
+                },
+                {
+                    "name": "CRUSADER_GAME",
+                    "value": "regret"
+                }
+            ],
+            "externalConsole": false,
+            "MIMode": "gdb",
+            "miDebuggerPath": "D:/development/msys64/ucrt64/bin/gdb.exe",
+            "preLaunchTask": "build",
+            "presentation": {
+                "group": "",
+                "order": 0
+            }
+        },
+        {
             "name": "🔨🎮 Choose game: Build & Debug",
             "type": "cppdbg",
             "request": "launch",
